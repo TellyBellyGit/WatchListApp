@@ -2188,7 +2188,7 @@ const isTemp = (entry.list || 'main') === 'temp';
           <button class="btn btn-sm btn-secondary btn-delete" data-id="${entry.id}" title="Delete">🗑</button>
           <button class="strength-score-circle" data-id="${entry.id}" title="${Utils.escapeAttr(scoreTitle)}">${displayScore}</button>
         </td>
-        <td class="symbol-cell"><a href="https://www.tradingview.com/chart/?symbol=${entry.symbol}&interval=${(entry.list === 'swing') ? 'D' : '1'}" target="_blank" rel="noopener" class="chart-link" title="Open ${entry.symbol} ${(entry.list === 'swing') ? 'daily' : '1-min'} chart on TradingView">${entry.symbol}</a></td>
+        <td class="symbol-cell"><button class="chart-link" onclick="window.open('stock-chart.html?ticker=${entry.symbol}&date=${entry.entryLocalDate || Utils.formatESTDateOnly(entry.entryDateEST || entry.createdAt)}&interval=${(entry.list === 'swing') ? '1d' : '1m'}', '_blank', 'noopener')" title="Open ${entry.symbol} ${(entry.list === 'swing') ? 'daily' : '1-min'} chart on ChartLab Lite">${entry.symbol}</button></td>
         <td class="company-cell"><a href="https://finance.yahoo.com/quote/${entry.symbol}" target="_blank" rel="noopener" class="yahoo-link" title="Open ${entry.symbol} on Yahoo Finance">${entry.companyName || entry.symbol}</a></td>
         <td class="price-cell">${Utils.formatCurrency(entry.currentPrice)}</td>
         <td class="${Utils.valueClass(entry.currentPercentChange)}">${Utils.formatPercent(entry.currentPercentChange)}</td>
@@ -2536,6 +2536,8 @@ const isTemp = (entry.list || 'main') === 'temp';
     const errorEl = document.getElementById('setup-error');
     const finnhubInput = document.getElementById('setup-finnhub-key');
     const avInput = document.getElementById('setup-alphavantage-key');
+    const alpacaKeyIdInput = document.getElementById('setup-alpaca-key-id');
+    const alpacaSecretKeyInput = document.getElementById('setup-alpaca-secret-key');
     const saveBtn = document.getElementById('setup-save');
 
     overlay.style.display = 'flex';
@@ -2546,6 +2548,8 @@ const isTemp = (entry.list || 'main') === 'temp';
       if (config) {
         finnhubInput.value = config.finnhubKey || '';
         if (avInput) avInput.value = config.alphaVantageKey || '';
+        if (alpacaKeyIdInput) alpacaKeyIdInput.value = config.alpacaKeyId || '';
+        if (alpacaSecretKeyInput) alpacaSecretKeyInput.value = config.alpacaSecretKey || '';
       }
       document.querySelector('.setup-header h2').textContent = '⚙️ API Settings';
       document.querySelector('.setup-header p').textContent = 'Update your API keys. Cloud sync via Firebase is always on.';
@@ -2556,6 +2560,8 @@ const isTemp = (entry.list || 'main') === 'temp';
     const saveHandler = () => {
       const finnhubKey = finnhubInput.value.trim();
       const avKey = avInput ? avInput.value.trim() : '';
+      const alpacaKeyId = alpacaKeyIdInput ? alpacaKeyIdInput.value.trim() : '';
+      const alpacaSecretKey = alpacaSecretKeyInput ? alpacaSecretKeyInput.value.trim() : '';
 
       if (!finnhubKey) {
         errorEl.textContent = 'Finnhub API key is required to use this app.';
@@ -2569,6 +2575,13 @@ const isTemp = (entry.list || 'main') === 'temp';
       ConfigManager.saveFinnhubKey(finnhubKey);
       if (avKey) {
         ConfigManager.saveAlphaVantageKey(avKey);
+      }
+      if (alpacaKeyId && alpacaSecretKey) {
+        ConfigManager.saveAlpacaKey(alpacaKeyId, alpacaSecretKey);
+      } else if (alpacaKeyId || alpacaSecretKey) {
+        errorEl.textContent = 'Alpaca requires both Key ID and Secret Key.';
+        errorEl.style.display = 'block';
+        return;
       }
 
       overlay.style.display = 'none';
@@ -3806,7 +3819,7 @@ const isTemp = (entry.list || 'main') === 'temp';
     if (this.stockReviewChartLinks) {
       const interval = (entry.list === 'swing') ? 'D' : '1';
       this.stockReviewChartLinks.innerHTML = `
-        <a href="https://www.tradingview.com/chart/?symbol=${entry.symbol}&interval=${interval}" target="_blank" rel="noopener" class="stock-review-chart-link">📈 TradingView (${interval === 'D' ? 'Daily' : '1-min'})</a>
+        <button class="stock-review-chart-link" onclick="window.open('stock-chart.html?ticker=${entry.symbol}&date=${entry.entryLocalDate || Utils.formatESTDateOnly(entry.entryDateEST || entry.createdAt)}&interval=${interval === 'D' ? '1d' : '1m'}', '_blank', 'noopener')">📈 ChartLab Lite (${interval === 'D' ? 'Daily' : '1-min'})</button>
         <a href="https://finance.yahoo.com/quote/${entry.symbol}" target="_blank" rel="noopener" class="stock-review-chart-link">📊 Yahoo Finance</a>
         <a href="https://finviz.com/quote.ashx?t=${entry.symbol}" target="_blank" rel="noopener" class="stock-review-chart-link">🔍 Finviz</a>
       `;

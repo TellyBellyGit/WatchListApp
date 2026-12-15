@@ -82,5 +82,43 @@ const ConfigManager = {
     const config = this.get() || {};
     config.alphaVantageKey = key;
     this.save(config);
+  },
+
+  // ---- Check if Alpaca credentials are configured ----
+  hasAlpacaKey() {
+    const config = this.get();
+    if (config && config.alpacaKeyId && config.alpacaSecretKey &&
+      config.alpacaKeyId !== 'YOUR_ALPACA_KEY_ID' && config.alpacaSecretKey !== 'YOUR_ALPACA_SECRET_KEY') {
+      return true;
+    }
+    // Fallback to global vars for local dev with config.js
+    if (typeof ALPACA_KEY_ID !== 'undefined' && typeof ALPACA_SECRET_KEY !== 'undefined' &&
+      ALPACA_KEY_ID && ALPACA_SECRET_KEY &&
+      ALPACA_KEY_ID !== 'YOUR_ALPACA_KEY_ID' && ALPACA_SECRET_KEY !== 'YOUR_ALPACA_SECRET_KEY') {
+      return true;
+    }
+    return false;
+  },
+
+  // ---- Get Alpaca credentials (tries localStorage first, then global vars) ----
+  getAlpacaKey() {
+    const config = this.get();
+    if (config && config.alpacaKeyId && config.alpacaSecretKey) {
+      return { keyId: config.alpacaKeyId, secretKey: config.alpacaSecretKey };
+    }
+    // Fallback to global vars for local dev with config.js
+    if (typeof ALPACA_KEY_ID !== 'undefined' && typeof ALPACA_SECRET_KEY !== 'undefined' &&
+      ALPACA_KEY_ID && ALPACA_SECRET_KEY) {
+      return { keyId: ALPACA_KEY_ID, secretKey: ALPACA_SECRET_KEY };
+    }
+    return null;
+  },
+
+  // ---- Save Alpaca credentials ----
+  saveAlpacaKey(keyId, secretKey) {
+    const config = this.get() || {};
+    config.alpacaKeyId = keyId;
+    config.alpacaSecretKey = secretKey;
+    this.save(config);
   }
 };

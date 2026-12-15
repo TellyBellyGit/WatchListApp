@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ChartLab Lite · StockWatchlist</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+    #stockChart { width: 100%; height: 100%; border: 0; display: block; }
+    #loadMsg { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-family: system-ui, sans-serif; font-size: 1rem; display: none; }
+  </style>
+</head>
+<body>
+  <div id="loadMsg">Loading chart…</div>
+  <iframe id="stockChart" title="Stock chart" allowfullscreen></iframe>
+
+  <!-- StockWatchlist shared scripts (same origin, same localStorage as main app) -->
+  <script src="js/config.js"></script>
+  <script src="js/config-manager.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/alpaca-chart-service.js"></script>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const ticker = params.get('ticker') || params.get('symbol');
+      const date = params.get('date') || undefined;
+      const interval = params.get('interval') || '1m';
+
+      const frame = document.getElementById('stockChart');
+      const loadMsg = document.getElementById('loadMsg');
+
+      function showMsg(show) {
+        loadMsg.style.display = show ? 'block' : 'none';
+      }
+
+      // Register the iframe load listener BEFORE assigning src (per ChartLab Lite integration spec)
+      frame.addEventListener('load', async function onFrameLoad() {
+        frame.removeEventListener('load', onFrameLoad);
+
+        const chart = frame.contentWindow && frame.contentWindow.ChartLabLite;
+        if (!chart) {
+          showMsg(false);
+          alert('ChartLab Lite did not initialize. Please refresh and try again.');
+          return;
+        }
+
+        // Install the shared data provider BEFORE the first load request
+        chart.setDataProvider(async (request) => {
+          showMsg(true);
+          try {
+            const result = await AlpacaChartService.getBars(request);
+            return result;
+          } catch (err) {
+            showMsg(false);
+            // Report error visibly; never silently fall back to demo data
+            const banner = frame.contentDocument && frame.contentDocument.getElementById('errorBanner');
+            const msgEl = frame.contentDocument && frame.contentDocument.getElementById('errorMessage');
+            if (banner && msgEl) {
+              msgEl.textContent = err.message;
+              banner.classList.remove('hidden');
+            }
+            throw err;
+          } finally {
+            showMsg(false);
+          }
+        });
+
+        if (ticker) {
+          const ok = await chart.load(ticker, date, interval);
+          if (!ok) {
+            showMsg(false);
+            alert('Chart data could not be loaded for ' + ticker + '. Check your Alpaca credentials and try again.');
+          }
+        }
+      });
+
+      // Same-origin iframe — no credentials in URL, no cross-origin postMessage
+      frame.src = './charts/chart.html';
+    })();
+  </script>
+</body>
+</html>
