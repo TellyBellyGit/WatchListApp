@@ -518,6 +518,8 @@ class TradeJournalApp {
       if (editBtn) { this.openEditor(editBtn.dataset.edit); return; }
       const delBtn = e.target.closest('[data-del]');
       if (delBtn) { this._deleteEntryById(delBtn.dataset.del); return; }
+      const chartBtn = e.target.closest('[data-chart]');
+      if (chartBtn) { this._openChartForEntry(chartBtn.dataset.chart); return; }
       const row = e.target.closest('tr[data-id]');
       if (row) this.openEditor(row.dataset.id);
     });
@@ -2854,6 +2856,7 @@ class TradeJournalApp {
           return `<td class="tj-actions">` +
             `<button type="button" class="tj-icon-btn" data-edit="${JournalText.esc(entry.id)}" title="Edit">✏️</button>` +
             `<button type="button" class="tj-icon-btn" data-del="${JournalText.esc(entry.id)}" title="Delete">🗑️</button>` +
+            `<button type="button" class="tj-icon-btn" data-chart="${JournalText.esc(entry.id)}" title="Open chart with trade markers">📈</button>` +
             `</td>`;
 
         default: {
@@ -2870,6 +2873,63 @@ class TradeJournalApp {
     const rowClass = group ? 'tj-leg-row' : (solo ? 'tj-group-start' : '');
     const classAttr = rowClass ? ' class="' + rowClass + '"' : '';
     return `<tr data-id="${JournalText.esc(entry.id)}"${classAttr}>${cells}</tr>`;
+  }
+
+  // Open ChartLab Lite for a journal entry, passing trade execution markers.
+  _openChartForEntry(entryId) {
+    const entry = this._entries.find(e => e.id === entryId);
+    if (!entry) return;
+    const td = entry.tradeData || {};
+    const ticker = String(entry.ticker || '').trim().toUpperCase();
+    if (!ticker) return;
+
+    const executions = [];
+    const isLong = td.direction === 'long';
+
+    // Extract HH:mm from ISO datetime strings (e.g. "2026-09-29T09:41" -> "09:41").
+    // ChartLab Lite V0.3 expects time as HH:mm or HH:mm:ss, US Eastern Time.
+    const extractTime = (iso) => {
+      if (!iso) return '';
+      const m = String(iso).match(/T(\d{2}:\d{2}(?::\d{2})?)$/);
+      return m ? m[1] : String(iso);
+    };
+
+    if (td.entryDate && td.entryTime && td.entryPrice) {
+      executions.push({
+        side: isLong ? 'buy' : 'sell',
+        date: td.entryDate,
+        time: extractTime(td.entryTime),
+        price: Number(td.entryPrice),
+        ...(td.shares ? { quantity: Number(td.shares) } : {})
+      });
+    }
+    if (td.exitDate && td.exitTime && td.exitPrice) {
+      executions.push({
+        side: isLong ? 'sell' : 'buy',
+        date: td.exitDate,
+        time: extractTime(td.exitTime),
+        price: Number(td.exitPrice),
+        ...(td.shares ? { quantity: Number(td.shares) } : {})
+      });
+    }
+
+    const params = new URLSearchParams();
+    params.set('ticker', ticker);
+    params.set('interval', '1m');
+
+    if (executions.length) {
+      params.set('date', executions.map(e => e.date).sort().at(-1));
+      for (const [i, exec] of executions.entries()) {
+        const prefix = i === 0 ? 'entry' : 'exit';
+        params.set(prefix + 'Date', exec.date);
+        params.set(prefix + 'Time', exec.time);
+        params.set(prefix + 'Price', exec.price.toString());
+      }
+    } else if (entry.date) {
+      params.set('date', entry.date);
+    }
+
+    window.open('stock-chart.html?' + params.toString(), '_blank', 'noopener');
   }
 
   // ==========================================================================

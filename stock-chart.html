@@ -26,6 +26,41 @@
       const ticker = params.get('ticker') || params.get('symbol');
       const date = params.get('date') || undefined;
       const interval = params.get('interval') || '1m';
+      const focus = params.get('focus') !== '0'; // default true
+
+      // Parse trade execution URL parameters (V0.3 trade markers)
+      // entryDate/entryTime/entryPrice and exitDate/exitTime/exitPrice
+      // Times may arrive as ISO datetime (2026-10-19T16:49) or plain HH:mm.
+      // Normalise to HH:mm (or HH:mm:ss) for ChartLab Lite V0.3.
+      const normaliseTime = (t) => {
+        if (!t) return '';
+        const m = String(t).match(/T(\d{2}:\d{2}(?::\d{2})?)$/);
+        return m ? m[1] : String(t);
+      };
+
+      const executions = [];
+      for (const [prefix, side] of [['entry', 'buy'], ['exit', 'sell']]) {
+        const eDate = params.get(prefix + 'Date');
+        const eTime = params.get(prefix + 'Time');
+        const ePrice = params.get(prefix + 'Price');
+        if (eDate !== null || eTime !== null || ePrice !== null) {
+          if (!eDate || !eTime || !ePrice) {
+            console.warn('[stock-chart] Incomplete ' + prefix + ' execution parameters; skipping.');
+            continue;
+          }
+          executions.push({
+            side: side,
+            date: eDate,
+            time: normaliseTime(eTime),
+            price: Number(ePrice)
+          });
+        }
+      }
+
+      // Review date defaults to latest execution date, otherwise the main date param
+      const reviewDate = executions.length
+        ? executions.map(e => e.date).sort().at(-1)
+        : date;
 
       const frame = document.getElementById('stockChart');
       const loadMsg = document.getElementById('loadMsg');
@@ -66,11 +101,25 @@
           }
         });
 
+        // Stage trade execution markers BEFORE load so the initial render focuses on them.
+        // Invalid trade parameters must never prevent the chart from loading.
+        if (executions.length && ticker) {
+          try {
+            const count = chart.setTradeMarkers(executions, { ticker: ticker, date: reviewDate, focus: focus });
+            console.log('[stock-chart] setTradeMarkers returned:', count, 'executions');
+            console.log('[stock-chart] getTradeMarkers:', JSON.stringify(chart.getTradeMarkers()));
+          } catch (err) {
+            console.warn('[stock-chart] Invalid trade parameters, loading chart without markers:', err.message);
+          }
+        }
+
         if (ticker) {
-          const ok = await chart.load(ticker, date, interval);
+          const ok = await chart.load(ticker, reviewDate || date, interval);
           if (!ok) {
             showMsg(false);
             alert('Chart data could not be loaded for ' + ticker + '. Check your Alpaca credentials and try again.');
+          } else {
+            console.log('[stock-chart] getState:', JSON.stringify(chart.getState()));
           }
         }
       });

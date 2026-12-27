@@ -68,6 +68,74 @@
       let barLookupMap = new Map();
       let currentSymbol = 'ChartLab Lite',loadedDate=null;
       
+      // V0.3: ephemeral trade-review executions, scoped to the loaded ticker and review date.
+      const tradeBtn=document.getElementById('tradeBtn'),tradeDialog=document.getElementById('tradeDialog');
+      let tradeReview=null, matchedTrades=[];
+      function validateTradeMarkers(items){
+        if(!Array.isArray(items)||items.length>200)throw Error('Supply an array of up to 200 executions.');
+        return items.map((m,i)=>{
+          const side=String(m?.side||'').toLowerCase(),date=String(m?.date||''),time=String(m?.time||''),price=Number(m?.price);
+          if(!['buy','sell'].includes(side)||!validDate(date)||!/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(time)||!Number.isFinite(price)||price<=0)throw Error('Execution '+(i+1)+': valid side, ET date, time and positive price required.');
+          const quantity=m.quantity==null||m.quantity===''?null:Number(m.quantity);
+          if(quantity!==null&&(!Number.isFinite(quantity)||quantity<=0))throw Error('Execution '+(i+1)+': invalid quantity.');
+          return {side,date,time:time.length===5?time+':00':time,price,...(quantity===null?{}:{quantity})};
+        });
+      }
+      function activeTradeReview(){return tradeReview&&tradeReview.ticker===currentSymbol&&tradeReview.date===loadedDate?tradeReview:null;}
+      function matchTradeMarkers(bars,interval,markers){
+        const byKey=new Map(bars.map((b,i)=>[interval==='1d'?b.dateET:b.dateET+' '+b.timeET.slice(0,5),i]));
+        const matched=[];
+        for(const m of markers){
+          const minute=Number(m.time.slice(3,5)),bucket=interval==='5m'?Math.floor(minute/5)*5:minute;
+          const key=interval==='1d'?m.date:m.date+' '+m.time.slice(0,3)+String(bucket).padStart(2,'0');
+          const i=byKey.get(key);if(i!==undefined)matched.push({marker:m,index:i});
+        }
+        return matched;
+      }
+      function syncTradeMatches(){
+        const review=activeTradeReview();matchedTrades=matchTradeMarkers(currentBars,loadedInterval,review?.markers||[]);
+        const count=review?.markers.length||0,missing=count-matchedTrades.length;
+        tradeBtn.disabled=loadBtn.disabled||!loadedDate;
+        tradeBtn.dataset.markers=String(count>0);tradeBtn.dataset.missing=String(missing>0);
+        tradeBtn.textContent=missing?'Trade ('+matchedTrades.length+'/'+count+')':'Trade';
+        tradeBtn.title=count?matchedTrades.length+' of '+count+' execution markers matched. '+(missing?'Some execution candles are outside the loaded/filtered data. ':'')+'Edit or clear trade markers.':'Add trade execution markers';
+      }
+      function tradeFocusZoom(){
+        const review=activeTradeReview();if(!review?.focus||!matchedTrades.length)return null;
+        const bars=currentBars,{pad,total}=panLayout(bars.length),indices=matchedTrades.map(m=>m.index);
+        let first=Math.min(...indices),last=Math.max(...indices);
+        if(loadedInterval==='1d'){first=Math.max(0,first-5);last=Math.min(bars.length-1,last+5);}
+        else{
+          const start=bars[first].time-1800,end=bars[last].time+1800;
+          while(first>0&&bars[first-1].time>=start)first--;
+          while(last<bars.length-1&&bars[last+1].time<=end)last++;
+        }
+        const pct=i=>total>1?i/(total-1)*100:0;
+        return {start:pct(Math.max(0,pad+first-1)),end:pct(Math.min(total-1,pad+last+1))};
+      }
+      function tradeSeries(pad){
+        if(!matchedTrades.length)return null;
+        const executions=matchedTrades.map(m=>m.marker);
+        return {id:'trade-executions',name:'Trade executions',type:'custom',coordinateSystem:'cartesian2d',clip:true,z:20,
+          dimensions:['bar','execution price','execution index'],encode:{x:0,y:1,tooltip:[]},
+          data:matchedTrades.map((m,i)=>[m.index+pad,m.marker.price,i]),
+          tooltip:{trigger:'item',showContent:true,formatter:p=>{const m=executions[p.value[2]];return m?(m.side==='buy'?'Entry':'Exit')+' · '+m.date+' '+m.time+' ET<br>Price: $'+m.price+(m.quantity==null?'':'<br>Quantity: '+m.quantity):'';}},
+          renderItem(params,api){const m=executions[api.value(2)],point=api.coord([api.value(0),api.value(1)]);if(!m||!point.every(Number.isFinite))return;const [x,y]=point,d=m.side==='buy'?1:-1;return {type:'polygon',shape:{points:[[x,y],[x-6,y+d*10],[x+6,y+d*10]]},style:{fill:m.side==='buy'?'#009b42':'#d32929',stroke:'#fff',lineWidth:.6}};}
+        };
+      }
+      function setTradeMarkers(items,options={}){
+        const markers=validateTradeMarkers(items);
+        if(!markers.length){tradeReview=null;syncTradeMatches();renderChart(true);return 0;}
+        const ticker=String(options.ticker|| (loadedDate?currentSymbol:symbolInput.value)||'').trim().toUpperCase();
+        const date=options.date||markers.map(m=>m.date).sort().at(-1);
+        if(!/^[A-Z0-9][A-Z0-9.\-]{0,14}$/.test(ticker)||!validDate(date))throw Error('Supply a valid trade ticker and review date.');
+        if(markers.some(m=>m.date>date))throw Error('Review date must be on or after the final execution date.');
+        tradeReview={ticker,date,markers,focus:options.focus!==false};
+        syncTradeMatches();if(activeTradeReview()){const zoom=tradeFocusZoom();if(zoom)manualPriceRange=null;renderChart(true,false,zoom);}
+        else if(loadedDate)renderChart(true);
+        return markers.length;
+      }
+      function getTradeMarkers(){const r=tradeReview;return r?{ticker:r.ticker,date:r.date,focus:r.focus,markers:r.markers.map(m=>({...m}))}:null;}
       const concealed=()=>false;
       const displaySymbol=()=>concealed()?'Practice session':currentSymbol;
 
@@ -135,6 +203,7 @@ const themes={
         const to=Math.min(bars.length-1,Math.round(z.end/100*(total-1))-pad);
         let lo=Infinity,hi=-Infinity;
         for(let i=from;i<=to;i++){const b=bars[i];if(!b)continue;lo=Math.min(lo,b.low);hi=Math.max(hi,b.high);}
+        for(const m of matchedTrades){if(m.index>=from&&m.index<=to){lo=Math.min(lo,m.marker.price);hi=Math.max(hi,m.marker.price);}}
         // When panned entirely into blank padding, use the nearest real candle.
         if(!Number.isFinite(lo)||!Number.isFinite(hi)){
           const b=bars[Math.max(0,Math.min(bars.length-1,from))];lo=b.low;hi=b.high;
@@ -355,6 +424,7 @@ const themes={
         if(toggleVolMA.checked){series.push({...line('Vol MA'+periods.Vol,'_volMA20',t.vm),id:'volume-ma20',xAxisIndex:1,yAxisIndex:1,lineStyle:{color:t.vm,width:1.2}});
         legend.push('Vol MA'+periods.Vol);}
         series.push(...indicatorOutput.series);legend.push(...indicatorOutput.legend);
+        const executions=tradeSeries(pad);if(executions)series.push(executions);
         const legendEl=document.getElementById('chartLegend');
         const indicatorStatuses=indicatorOutput.statuses||[];
         const sourceEl=document.getElementById('chartSource');
@@ -402,6 +472,7 @@ const themes={
       function setLoading(isLoading) {
         
         loadBtn.disabled = isLoading;
+        tradeBtn.disabled=isLoading||!loadedDate;
         dateInput.disabled=isLoading;feedSelect.disabled=isLoading;
         quickSymbolInput.disabled = isLoading;
         intervalButtons.forEach(b=>b.disabled=isLoading);
@@ -576,17 +647,17 @@ const themes={
       }
 
       // Render the existing V0.5 session-filtered bars and calculations using ECharts.
-      function applySessionFilterAndRender() {
+      function applySessionFilterAndRender(focusTrade=false) {
         
         const filter=sessionFilterSelect.value;
 
         filteredBars=loadedInterval==='1d'||filter==='ALL'?allLoadedBars:allLoadedBars.filter(b=>b.session===filter);
         manualPriceRange=null;
-        renderVisibleBars(filteredBars,false);
+        renderVisibleBars(filteredBars,false,null,focusTrade===true);
         
       }
 
-      function renderVisibleBars(filtered,keepZoom=false,zoom=null){
+      function renderVisibleBars(filtered,keepZoom=false,zoom=null,focusTrade=false){
         const vwapData=calculateDailyVWAP(filtered), ema9Data=calculateEMA(filtered,periods[9]), ema20Data=calculateEMA(filtered,periods[20]), ema50Data=calculateEMA(filtered,periods[50]), ema200Data=calculateEMA(filtered,periods[200]);
         barLookupMap.clear();
         let volumeSum=0;
@@ -600,8 +671,8 @@ const themes={
           barLookupMap.set(b.time,b);
         });
         currentBars=filtered;
-        
-        renderChart(keepZoom,false,zoom);
+        syncTradeMatches();
+        renderChart(keepZoom,false,zoom||(focusTrade?tradeFocusZoom():null));
       }
 
       function renderBarsOnChart(symbol, rawBars, scope, interval=selectedInterval, externalSource=null) {
@@ -661,7 +732,7 @@ const themes={
           sessionBreakdownBadge.textContent = '';
         }
 
-        applySessionFilterAndRender();
+        applySessionFilterAndRender(true);
       }
 
       // =========================================================================
@@ -1069,6 +1140,40 @@ const themes={
       intervalButtons.forEach(button=>button.addEventListener('click',async()=>{const next=button.dataset.interval;if(loadBtn.disabled||next===selectedInterval)return;rangeMemory[rangeGroup(selectedInterval)]=rangeSelect.value;syncIntervalControls(next);if(dataMode==='Demo data'&&symbolInput.value==='DEMO'){loadDemoData();return;}if(!symbolInput.value.trim()){loadedInterval=next;toggleVwap.disabled=next==='1d';renderChart(false);return;}const success=await fetchAlpacaBars({allowCache:true});if(!success&&loadedInterval!==next)syncIntervalControls(loadedInterval);}));
       const statsBtn=document.getElementById('statsBtn'),statsOverlay=document.getElementById('statsOverlay');
       statsBtn.addEventListener('click',()=>{statsOverlay.hidden=!statsOverlay.hidden;statsBtn.setAttribute('aria-pressed',String(!statsOverlay.hidden));});
+      // Manual trade markers: tab-local, no fetching, no drawing storage changes.
+      const tradeRows=document.getElementById('tradeRows'),tradeError=document.getElementById('tradeError');
+      function appendTradeRow(marker={side:'buy',date:loadedDate||dateInput.value}){
+        if(tradeRows.children.length>=200)return;
+        const row=document.createElement('div');row.className='trade-row';
+        row.innerHTML='<label class="field"><span>Side</span><select class="trade-side"><option value="buy">Entry</option><option value="sell">Exit</option></select></label><label class="field"><span>Date (ET)</span><input class="trade-date" type="date"></label><label class="field"><span>Time (ET)</span><input class="trade-time" type="time" step="1"></label><label class="field trade-price"><span>Price ($)</span><input class="trade-price-input" type="number" step="any" min="0" placeholder="0.0000"></label><button type="button" class="trade-remove" aria-label="Remove execution" title="Remove execution">×</button>';
+        row.querySelector('.trade-side').value=marker.side;
+        row.querySelector('.trade-date').value=marker.date||loadedDate;row.querySelector('.trade-date').max=loadedDate||getDefaultTradingDateString();
+        row.querySelector('.trade-time').value=marker.time||'';row.querySelector('.trade-price-input').value=marker.price??'';
+        if(marker.quantity!=null)row.dataset.quantity=marker.quantity;
+        row.querySelector('.trade-remove').addEventListener('click',()=>row.remove());tradeRows.append(row);
+      }
+      function openTradeDialog(){
+        if(!loadedDate||loadBtn.disabled)return;
+        tradeRows.replaceChildren();tradeError.hidden=true;
+        const review=activeTradeReview();
+        document.getElementById('tradeContext').textContent=currentSymbol+' · '+loadedDate+' · Review executions';
+        const markers=review?.markers||[];
+        if(markers.length)markers.forEach(appendTradeRow);else{appendTradeRow({side:'buy',date:loadedDate});appendTradeRow({side:'sell',date:loadedDate});}
+        document.getElementById('tradeCoverage').textContent=(markers.length?matchedTrades.length+' of '+markers.length+' markers match the current candles. ':'')+'Only loaded, unfiltered execution candles can display markers. For earlier executions, select an appropriate chart history range.';
+        tradeDialog.showModal();
+      }
+      tradeBtn.addEventListener('click',openTradeDialog);
+      document.getElementById('closeTradeBtn').addEventListener('click',()=>tradeDialog.close());
+      document.getElementById('addTradeBuy').addEventListener('click',()=>appendTradeRow({side:'buy',date:loadedDate}));
+      document.getElementById('addTradeSell').addEventListener('click',()=>appendTradeRow({side:'sell',date:loadedDate}));
+      document.getElementById('clearTradeBtn').addEventListener('click',()=>{setTradeMarkers([]);tradeDialog.close();});
+      document.getElementById('tradeForm').addEventListener('submit',e=>{
+        e.preventDefault();tradeError.hidden=true;
+        try{
+          const rows=[...tradeRows.children].map(row=>({side:row.querySelector('.trade-side').value,date:row.querySelector('.trade-date').value,time:row.querySelector('.trade-time').value,price:row.querySelector('.trade-price-input').value,quantity:row.dataset.quantity})).filter(m=>m.time||m.price);
+          setTradeMarkers(rows,{ticker:currentSymbol,date:loadedDate});tradeDialog.close();
+        }catch(err){tradeError.textContent=err.message;tradeError.hidden=false;}
+      });
       // Public same-origin integration interface; no credentials in query parameters.
       const params=new URLSearchParams(location.search);
       function normalInterval(value){return ({'1':'1m','5':'5m','daily':'1d','1m':'1m','5m':'5m','1d':'1d'})[String(value||'1m').toLowerCase()]||'1m';}
@@ -1077,13 +1182,26 @@ const themes={
       window.ChartLabLite={
         async load(ticker,date,interval='1m'){if(loadBtn.disabled)return false;try{selectRequest(ticker,date,interval);return !!(await fetchAlpacaBars({allowCache:true}));}catch(e){showError(e.message);return false;}},
         setBars({ticker,date,interval='1m',bars,source='Watchlist data'}){if(loadBtn.disabled)throw Error('Chart is loading.');selectRequest(ticker,date,interval);if(!Array.isArray(bars))throw Error('bars must be an array.');const cleaned=bars.map(b=>{const t=typeof b.time==='number'?b.time:Date.parse(b.t||b.time)/1000;const result={time:t,open:Number(b.open??b.o),high:Number(b.high??b.h),low:Number(b.low??b.l),close:Number(b.close??b.c),volume:Number(b.volume??b.v),vwap:b.vwap??b.vw??''};if(!Number.isFinite(t)||!Number.isFinite(new Date(t*1000).getTime())||![result.open,result.high,result.low,result.close,result.volume].every(Number.isFinite)||result.volume<0||result.low>Math.min(result.open,result.close)||result.high<Math.max(result.open,result.close))throw Error('Invalid OHLCV bar.');return result;});if(cleaned.some(b=>getEasternSessionInfo(b.time).dateET>dateInput.value))throw Error('Host bars extend beyond the requested date.');hideError();cutoffBadge.classList.add('hidden');renderBarsOnChart(symbolInput.value,cleaned,'external',selectedInterval,String(source).slice(0,80));statusText.textContent='Received '+cleaned.length+' bars from host app.';return cleaned.length;},
+        setTradeMarkers,
+        getTradeMarkers,
+        clearTradeMarkers(){return setTradeMarkers([]);},
         setDataProvider(provider){if(provider!==null&&typeof provider!=='function')throw Error('Expected a function or null.');hostProvider=provider;},
         setCredentials({keyId,secretKey}){apiKeyInput.value=String(keyId||'');apiSecretInput.value=String(secretKey||'');},
         getState:()=>({ticker:currentSymbol,date:loadedDate,interval:loadedInterval,barCount:currentBars.length,source:dataMode})
       };
       dateInput.max=getDefaultTradingDateString();
       const initialTicker=params.get('ticker')||params.get('symbol');const theme=params.get('theme');if(Object.hasOwn(themes,theme))chartTheme.value=theme;
+      let initialDate=params.get('date'),tradeParamError=null;
+      const urlMarkers=[];
+      try{
+        for(const [prefix,side] of [['entry','buy'],['exit','sell']]){
+          const date=params.get(prefix+'Date'),time=params.get(prefix+'Time'),price=params.get(prefix+'Price');
+          if(date!==null||time!==null||price!==null)urlMarkers.push({side,date:date||initialDate,time,price});
+        }
+        if(urlMarkers.length){const clean=validateTradeMarkers(urlMarkers);initialDate=initialDate||clean.map(m=>m.date).sort().at(-1);setTradeMarkers(clean,{ticker:params.get('demo')==='1'?'DEMO':initialTicker,date:initialDate,focus:params.get('focus')!=='0'});}
+      }catch(err){tradeParamError=err.message;}
+
       if(params.get('stats')==='0'){statsOverlay.hidden=true;statsBtn.setAttribute('aria-pressed','false');}
-      if(params.get('demo')==='1'){syncIntervalControls(normalInterval(params.get('interval')));if(validDate(params.get('date')||''))dateInput.value=params.get('date');loadDemoData();}
-      else {syncIntervalControls(normalInterval(params.get('interval')));loadedInterval=selectedInterval;toggleVwap.disabled=loadedInterval==='1d';renderChart(false);if(initialTicker)window.ChartLabLite.load(initialTicker,params.get('date'),params.get('interval'));}
+      if(params.get('demo')==='1'){syncIntervalControls(normalInterval(params.get('interval')));if(validDate(initialDate||''))dateInput.value=initialDate;loadDemoData();if(tradeParamError)showError(tradeParamError);}
+      else {syncIntervalControls(normalInterval(params.get('interval')));loadedInterval=selectedInterval;toggleVwap.disabled=loadedInterval==='1d';renderChart(false);if(initialTicker)window.ChartLabLite.load(initialTicker,initialDate,params.get('interval')).then(ok=>{if(ok&&tradeParamError)showError(tradeParamError);});else if(tradeParamError)showError(tradeParamError);}
     })();
